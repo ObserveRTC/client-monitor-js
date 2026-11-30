@@ -153,6 +153,33 @@ describe('IceTransportStalledDetector', () => {
         expect(mockClientMonitor.getIssues()).toHaveLength(0);
     });
 
+    describe('receiving transports on which no stream is due (everybody else muted)', () => {
+        // This end keeps sending receiver reports; an SFU with nothing to send returns nothing.
+        it('never raises while every inbound RTP is paused or left over', () => {
+            mockPeerConnection.inboundRtps = [ { transportId: 'transport-1', dueToReceive: false } ];
+            tick(1000, 1000);
+
+            for (let i = 0; i < 10; ++i) tick(1000, 0);
+
+            expect(mockClientMonitor.getIssuesByType('ice-transport-stalled')).toHaveLength(0);
+        });
+
+        it('starts the clock when a stream becomes due, and raises if nothing comes back', () => {
+            const rtp = { transportId: 'transport-1', dueToReceive: false };
+
+            mockPeerConnection.inboundRtps = [ rtp ];
+            tick(1000, 1000);
+            for (let i = 0; i < 10; ++i) tick(1000, 0);
+
+            rtp.dueToReceive = true;
+            for (let i = 0; i < 4; ++i) tick(1000, 0);
+            expect(mockClientMonitor.getIssuesByType('ice-transport-stalled')).toHaveLength(0);
+
+            for (let i = 0; i < 2; ++i) tick(1000, 0);
+            expect(mockClientMonitor.getIssuesByType('ice-transport-stalled')).toHaveLength(1);
+        });
+    });
+
     describe('send-only transports (SFU publish transport)', () => {
         it('never raises an inbound stall when the transport carries no inbound RTP', () => {
             // Regression guard: a publish transport receives only STUN consent and

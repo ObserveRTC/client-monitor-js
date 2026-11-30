@@ -2,6 +2,10 @@ import { mockIssueRegistry } from "../helpers/detectorMocks";
 import { IssueRegistry } from "../../src/utils/IssueRegistry";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { TransportDemuxStalledDetector } from "../../src/detectors/TransportDemuxStalledDetector";
+import { InboundRtpMonitor } from "../../src/monitors/InboundRtpMonitor";
+
+/** The real `dueToReceive`, so the cases below judge the monitor's rule and not a copy of it. */
+const dueToReceive = Object.getOwnPropertyDescriptor(InboundRtpMonitor.prototype, 'dueToReceive')!.get!;
 
 interface TestIssue {
     id: string;
@@ -83,6 +87,10 @@ class MockInboundRtp {
     getTrack(): MockTrack | undefined {
         return this.track ?? undefined;
     }
+
+    get dueToReceive(): boolean {
+        return dueToReceive.call(this);
+    }
 }
 
 class MockIceTransport {
@@ -101,6 +109,11 @@ class MockIceTransport {
         const rtps: MockInboundRtp[] = this.peerConnection?.inboundRtps ?? [];
 
         return rtps.filter(rtp => rtp.transportId === this.id);
+    }
+
+    /** Mirrors `IceTransportMonitor`. */
+    getDueInboundRtps(): MockInboundRtp[] {
+        return this.getInboundRtps().filter(rtp => rtp.dueToReceive);
     }
 }
 

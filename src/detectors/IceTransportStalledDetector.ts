@@ -47,8 +47,11 @@ export type IceTransportStalledDetectorConfig = {
  *
  * Our own outbound traffic makes the expectation defensible: a live path returns at least consent
  * responses and RTCP. Two guards keep it off paths where receiving nothing is healthy — inbound
- * traffic must have been seen here before, and inbound RTP must be attributed to this transport, so
- * a send-only SFU uplink with its seconds-apart consent bursts is never accused. The clock is stats
+ * traffic must have been seen here before, and an inbound RTP stream that is due to receive
+ * (`InboundRtpMonitor.dueToReceive`) must be attributed to this transport, so a send-only SFU
+ * uplink with its seconds-apart consent bursts is never accused, and neither is a receiving
+ * transport on which every stream is paused: this end keeps sending receiver reports there, and
+ * the SFU, with nothing to send, returns no byte the selected pair counts. The clock is stats
  * time; anything breaking the condition zeroes it, and an ICE restart also clears the
  * inbound-traffic latch, since the new generation has proven nothing yet.
  *
@@ -182,9 +185,13 @@ export class IceTransportStalledDetector implements Detector {
 		);
 	}
 
-	/** Without an inbound RTP stream attributed here there is nothing for a stall to be about. */
+	/**
+	 * Without an inbound RTP stream that is due to receive there is nothing for a stall to be
+	 * about: a transport whose streams are all paused gets no media, and an SFU with nothing to
+	 * send on it sends no RTCP either, while this end keeps sending its receiver reports.
+	 */
 	private _expectsInboundMedia(transport: IceTransportMonitor): boolean {
-		return 0 < transport.getInboundRtps().length;
+		return 0 < transport.getDueInboundRtps().length;
 	}
 
 	private _usernameFragmentOf(transport: IceTransportMonitor): string | undefined {

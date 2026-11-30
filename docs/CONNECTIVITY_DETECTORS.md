@@ -493,6 +493,17 @@ between two of them its inbound delta is legitimately zero for longer than the
 threshold, and there is no inbound media for it to be stalling in the first
 place. If such a path really dies, consent stops and `ice-disconnected` owns it.
 
+The inbound RTP must also be **due to receive** (`InboundRtpMonitor.dueToReceive`):
+its track known, `live`, and paused on neither side. A receiving transport on
+which every stream is paused, or left over from a closed receiver, is the same
+case as the publish transport seen from the other end. This endpoint keeps
+sending receiver reports on it, and an SFU with nothing to send returns no byte
+the selected pair counts (consent responses are not in `bytesReceived`). Seen on
+mediasoup with one muted participant in the room: 0 bytes in, about 1 kB out
+in 5 s, on a path that carried media again the moment the participant
+unmuted. `IceRestartRecommendationDetector` applies the same guard to its
+`transport-stalled` reason.
+
 An inferred ICE restart zeroes the inbound-traffic latch as well as the clock:
 the new generation has proven nothing yet and must earn the guard again.
 

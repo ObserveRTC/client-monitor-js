@@ -590,6 +590,22 @@ export class InboundRtpMonitor implements InboundRtpStats {
 		return this._peerConnection.mappedInboundTracks.get(this.trackIdentifier);
 	}
 
+	/**
+	 * Whether this stream is supposed to be receiving media right now: its track is known, live,
+	 * and paused on neither side. Without a track the stream is a leftover (the receiver was
+	 * closed and the stats entry lingers) or not attached to anything yet; with a paused one,
+	 * silence is what was asked for. A detector that reads silence on a transport as a fault has
+	 * to ask this first.
+	 */
+	public get dueToReceive(): boolean {
+		const track = this.getTrack();
+
+		return track !== undefined
+			&& track.readyState === 'live'
+			&& !track.paused
+			&& !track.remoteOutboundTrackPaused;
+	}
+
 	public createSample(): InboundRtpStats {
 		return {
 			timestamp: this.timestamp,
