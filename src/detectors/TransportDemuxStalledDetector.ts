@@ -1,4 +1,5 @@
 import { PeerConnectionMonitor } from "../monitors/PeerConnectionMonitor";
+import { InboundRtpMonitor } from "../monitors/InboundRtpMonitor";
 import { Detector } from "./Detector";
 
 /** What the transport says arrived against how much of it reached an inbound RTP stream — zero, which is the finding. */
@@ -28,6 +29,20 @@ export type TransportDemuxStalledDetectorConfig = {
 }
 
 /**
+ * Whether a stream is supposed to be receiving media right now. Without a track the stream is a
+ * leftover (the receiver was closed, the stats entry lingers) or not yet attached to anything;
+ * with a paused one, silence is what was asked for.
+ */
+const isDue = (inboundRtp: InboundRtpMonitor): boolean => {
+	const track = inboundRtp.getTrack();
+
+	return track !== undefined
+		&& track.readyState === 'live'
+		&& !track.paused
+		&& !track.remoteOutboundTrackPaused;
+};
+
+/**
  * Reports media arriving on an ICE transport that never reaches any inbound RTP stream — the
  * transport counters climb while every stream attributed to it stays at zero bytes. Use it to
  * explain a tile that never appears while the call otherwise looks healthy: an SSRC mismatch after
@@ -37,6 +52,14 @@ export type TransportDemuxStalledDetectorConfig = {
  * transport with no inbound RTP attributed to it is not judged at all, since a send-only transport
  * has nothing to demux into by design. The stall clock is stats time, kept per transport id, and a
  * transport that disappears resolves its issue.
+ *
+ * Only a stream that is due to receive counts: one whose track is known, live, and paused on
+ * neither side. The counters alone cannot tell media that failed to demux from traffic that was
+ * never meant for a stream, and an SFU can send plenty of the latter — a mediasoup transport
+ * was seen receiving a steady 32 kbit/s of what looks like bandwidth-probe padding while every
+ * producer on it was paused. A room where everybody else is muted would otherwise read as a stall,
+ * and so would the stream a closed consumer leaves behind in the stats. A transport whose streams
+ * are all idle by design is treated like one with no inbound RTP.
  *
  * Where the browser reports no transport receiving bitrate it sets `inputsUnavailable` rather than
  * reading as healthy — with no evidence bytes arrived, the boundary is never called broken.
@@ -91,7 +114,7 @@ export class TransportDemuxStalledDetector implements Detector {
 			seenTransports.add(transport.id);
 
 			const state = this._getState(transport.id);
-			const inboundRtps = transport.getInboundRtps();
+			const inboundRtps = transport.getInboundRtps().filter(isDue);
 			const receivingBitrate = transport.receivingBitrate;
 			let demuxedBytesDelta: number | undefined;
 
@@ -105,7 +128,8 @@ export class TransportDemuxStalledDetector implements Detector {
 				inputsUnavailable = true;
 			}
 
-			// No inbound RTP means no demux expectation to violate; the floor rules out RTCP and STUN.
+			// No inbound RTP due to receive means no demux expectation to violate; the floor rules
+			// out RTCP and STUN.
 			if (0 < inboundRtps.length && receivingBitrate !== undefined) anyJudged = true;
 
 			const broken = 0 < inboundRtps.length
@@ -114,7 +138,9 @@ export class TransportDemuxStalledDetector implements Detector {
 				&& this.config.minTransportReceiveBitrateBps <= receivingBitrate;
 
 			if (!broken) {
-				this._clear(transport.id, 'inbound rtp is receiving again');
+				this._clear(transport.id, inboundRtps.length === 0
+					? 'no inbound rtp is due to receive'
+					: 'inbound rtp is receiving again');
 				continue;
 			}
 
