@@ -1,3 +1,39 @@
+## 4.10.4
+
+### `TransportDemuxStalledDetector` — a muted room no longer reads as a demux stall
+
+The detector raised `transport-demux-stalled` whenever a transport received more than
+`minTransportReceiveBitrateBps` while none of its inbound RTP streams took any bytes, without asking
+whether any of those streams was supposed to receive. An SFU keeps a transport busy with traffic that
+is addressed to no stream, such as padding that probes the bandwidth. Seen on mediasoup calls where the
+only other participant had microphone and camera off: 17 packets of about 1190 bytes every 5 s
+(32 kbit/s) on the receiving connection, zero packets on its streams (one paused at the far end, one
+left behind by a closed consumer), and the issue raised 4 s later and open for as long as the padding
+ran, 35 minutes in one case. Watching a camera for a few seconds and seeing it switched off was enough
+to start it.
+
+A stream now counts only while it is due to receive: its track is known, `live`, and neither `paused`
+nor `remoteOutboundTrackPaused`. A transport on which no stream is due is treated like a transport
+without inbound RTP — not judged, `stalledTransportDemux` stays `undefined` — and an open issue
+resolves with the comment `no inbound rtp is due to receive` when the last due stream pauses or ends.
+A stall on a stream that is due is reported as before.
+
+### `IceTransportStalledDetector`, `IceRestartRecommendationDetector` — the same room, once it goes quiet
+
+Both require inbound RTP on a transport before they read "sending, receiving nothing" as a stall, so
+that a send-only transport is left alone. A receiving transport on which every stream is paused is the
+same case: this end keeps sending receiver reports, and an SFU with nothing to send returns no byte the
+selected pair counts. With one muted participant in a mediasoup room, `ice-transport-stalled` was
+raised as soon as the receiving transport went quiet (0 bytes in, about 1 kB out in 5 s) and
+`ice-restart-recommended` (reason `transport-stalled`) followed, on a path that carried media again as
+soon as the participant unmuted. Both now require an
+inbound RTP that is due to receive.
+
+### `InboundRtpMonitor.dueToReceive`, `IceTransportMonitor.getDueInboundRtps()`
+
+The rule the three detectors share lives on the monitors: a stream is due to receive while its track is
+known, `live`, and neither `paused` nor `remoteOutboundTrackPaused`.
+
 ## 4.10.3
 
 ### Disabled detectors are now called, so disabling closes what they hold open

@@ -200,7 +200,8 @@ export class IceRestartRecommendationDetector implements Detector {
 
 	/**
 	 * Advances the three per-transport condition clocks, each zeroed the moment its condition stops
-	 * holding. The last stall guard is not optional: a send-only transport legitimately receives nothing.
+	 * holding. The last stall guard is not optional: a send-only transport legitimately receives
+	 * nothing, and so does a receiving one on which no stream is due to receive.
 	 */
 	private _accumulate(transport: IceTransportMonitor, state: TransportState) {
 		const iceState = transport.iceState;
@@ -301,7 +302,7 @@ export class IceRestartRecommendationDetector implements Detector {
 	}
 
 	private _expectsInboundMedia(transport: IceTransportMonitor): boolean {
-		return 0 < transport.getInboundRtps().length;
+		return 0 < transport.getDueInboundRtps().length;
 	}
 
 	private _recommend(payload: IceRestartRecommendedEventPayload) {

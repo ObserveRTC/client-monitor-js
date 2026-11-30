@@ -139,6 +139,16 @@ export class IceTransportMonitor implements IceTransportStats {
 		return this._peerConnection.inboundRtps.filter((rtp) => rtp.transportId === this.id);
 	}
 
+	/**
+	 * The inbound RTP streams on this transport that are due to receive, see
+	 * `InboundRtpMonitor.dueToReceive`. Empty on a transport whose streams are all paused or left
+	 * over from closed receivers: such a transport may be silent, or carry only traffic addressed
+	 * to no stream, without anything being wrong.
+	 */
+	public getDueInboundRtps() {
+		return this.getInboundRtps().filter((rtp) => rtp.dueToReceive);
+	}
+
 	/** The live `SelectedIcePath` of this transport, when one exists. */
 	public getSelectedIcePath() {
 		return this._peerConnection.mappedSelectedIcePaths.get(this.id);

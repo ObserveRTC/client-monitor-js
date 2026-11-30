@@ -866,15 +866,15 @@ transport, and none of them holds an opinion about topology. Restoring
 monitor sees the report.
 
 **Algorithm and thresholds with defaults.** State per transport id. The boundary
-is broken when *all* of the following hold: at least one inbound RTP is
-attributed to the transport; the summed `deltaBytesReceived` across them is
-exactly `0`; a `receivingBitrate` was reported; and it is at least
+is broken when *all* of the following hold: at least one inbound RTP attributed
+to the transport is due to receive (see the guards below); the summed
+`deltaBytesReceived` across those is exactly `0`; a `receivingBitrate` was reported; and it is at least
 `transportDemuxStalledDetector.minTransportReceiveBitrateBps` (default **20000**). Each
 broken tick after the first adds the transport's `deltaTime`; at
 `thresholdInMs` (default **4000**) the issue is raised on key
 `transport-demux-stalled-pc-<peerConnectionId>-transport-<transportId>`.
 
-**Two guards, each ruling out a different false positive.** The bitrate floor
+**Three guards, each ruling out a different false positive.** The bitrate floor
 rules out RTCP and STUN consent explaining the arriving bytes — a transport
 receiving a few hundred bps is receiving housekeeping, not media, and calling
 that a demux failure would fire on every idle connection. The
@@ -883,8 +883,20 @@ ordinary shape of an SFU publish transport has nothing to demux into by design,
 so there is no expectation to violate. A closed peer connection is not judged
 either.
 
+The third guard is that a stream counts only while it is **due to receive**: its
+track is known, `live`, and neither `paused` nor `remoteOutboundTrackPaused`.
+The counters cannot tell media that failed to demux from traffic that was never
+addressed to a stream, and an SFU can send a good deal of the latter. Seen on
+mediasoup: after a consumer of a camera is closed, the transport keeps receiving
+a steady 32 kbit/s (17 packets of about 1190 bytes every 5 s, the shape of
+bandwidth-probe padding) for half an hour and more, while the only streams left
+in the stats are the closed consumer's leftover and the audio of muted
+participants. Without this guard every such transport reads as a stall. A
+transport on which no stream is due is treated like a send-only one.
+
 **Raise and resolve.** Any non-broken tick resolves with `inbound rtp is
-receiving again`; a transport that disappears resolves with `ice transport is
+receiving again`, or with `no inbound rtp is due to receive` when the last due
+stream paused or ended; a transport that disappears resolves with `ice transport is
 gone` and is dropped. Payload: `peerConnectionId`, `transportId`,
 `demuxedBytesDelta`, `transportReceivingBitrate`, `stalledForMs`, and
 `durationInMs` at resolution.

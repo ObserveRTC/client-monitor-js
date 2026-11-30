@@ -100,6 +100,22 @@ describe('IceRestartRecommendationDetector', () => {
             expect(spy).not.toHaveBeenCalled();
         });
 
+        it('never recommends a stall on a transport where no stream is due to receive', () => {
+            // Everybody else muted: this end keeps sending receiver reports and gets nothing back.
+            const spy = jest.fn();
+            mockClientMonitor.on('ice-restart-recommended', spy);
+            mockPeerConnection.inboundRtps = [ { transportId: 'transport-1', dueToReceive: false } ];
+
+            pair.deltaBytesSent = 1000;
+            pair.deltaBytesReceived = 1000;
+            tick();
+
+            pair.deltaBytesReceived = 0;
+            for (let i = 0; i < 20; ++i) tick();
+
+            expect(spy).not.toHaveBeenCalled();
+        });
+
         it('does not nag while the condition persists', () => {
             const spy = jest.fn();
             mockClientMonitor.on('ice-restart-recommended', spy);

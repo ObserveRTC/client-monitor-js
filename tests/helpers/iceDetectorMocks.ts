@@ -227,6 +227,11 @@ export class MockIceTransport {
 		);
 	}
 
+	/** Mirrors `IceTransportMonitor`: a stream is due unless the test says otherwise. */
+	public getDueInboundRtps() {
+		return this.getInboundRtps().filter((rtp: { dueToReceive?: boolean }) => rtp.dueToReceive !== false);
+	}
+
 	public getOutboundRtps() {
 		return (this.peerConnection?.outboundRtps ?? []).filter(
 			(rtp: { transportId?: string }) => rtp.transportId === this.id,
@@ -269,7 +274,7 @@ export class MockPeerConnectionMonitor {
 	 * that carries inbound RTP. A send-only SFU publish transport has none, and
 	 * has its own regression test.
 	 */
-	public inboundRtps: { transportId?: string }[] = [ { transportId: 'transport-1' } ];
+	public inboundRtps: { transportId?: string; dueToReceive?: boolean }[] = [ { transportId: 'transport-1' } ];
 	public outboundRtps: { transportId?: string }[] = [ { transportId: 'transport-1' } ];
 
 	public constructor() {

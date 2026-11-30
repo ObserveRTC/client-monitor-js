@@ -2,6 +2,10 @@ import { mockIssueRegistry } from "../helpers/detectorMocks";
 import { IssueRegistry } from "../../src/utils/IssueRegistry";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { TransportDemuxStalledDetector } from "../../src/detectors/TransportDemuxStalledDetector";
+import { InboundRtpMonitor } from "../../src/monitors/InboundRtpMonitor";
+
+/** The real `dueToReceive`, so the cases below judge the monitor's rule and not a copy of it. */
+const dueToReceive = Object.getOwnPropertyDescriptor(InboundRtpMonitor.prototype, 'dueToReceive')!.get!;
 
 interface TestIssue {
     id: string;
@@ -58,11 +62,35 @@ class MockClientMonitor {
     }
 }
 
+/** The part of `InboundTrackMonitor` that says whether its stream is due to receive. */
+interface MockTrack {
+    readyState: 'live' | 'ended';
+    paused: boolean;
+    remoteOutboundTrackPaused: boolean;
+}
+
+const liveTrack = (overrides: Partial<MockTrack> = {}): MockTrack => ({
+    readyState: 'live',
+    paused: false,
+    remoteOutboundTrackPaused: false,
+    ...overrides,
+});
+
 class MockInboundRtp {
     public constructor(
         public transportId: string | undefined = 'transport-1',
         public deltaBytesReceived: number | undefined = 0,
+        /** `null` is a stream no track hangs off: what a closed receiver leaves in the stats. */
+        public track: MockTrack | null = liveTrack(),
     ) {}
+
+    getTrack(): MockTrack | undefined {
+        return this.track ?? undefined;
+    }
+
+    get dueToReceive(): boolean {
+        return dueToReceive.call(this);
+    }
 }
 
 class MockIceTransport {
@@ -81,6 +109,11 @@ class MockIceTransport {
         const rtps: MockInboundRtp[] = this.peerConnection?.inboundRtps ?? [];
 
         return rtps.filter(rtp => rtp.transportId === this.id);
+    }
+
+    /** Mirrors `IceTransportMonitor`. */
+    getDueInboundRtps(): MockInboundRtp[] {
+        return this.getInboundRtps().filter(rtp => rtp.dueToReceive);
     }
 }
 
@@ -237,6 +270,69 @@ describe('TransportDemuxStalledDetector', () => {
             ticks(2);
 
             expect(detector.inputsUnavailable).toBe(false);
+        });
+    });
+
+    describe('streams that are not due to receive', () => {
+        // What an SFU's bandwidth probing looks like: padding well above the floor, addressed
+        // to no stream, for as long as the transport lives.
+        it('stays silent while the far end is paused (everybody else muted)', () => {
+            mockPeerConnection.inboundRtps = [
+                new MockInboundRtp('transport-1', 0, liveTrack({ remoteOutboundTrackPaused: true })),
+            ];
+            ticks(6);
+
+            expect(mockClientMonitor.getIssuesByType('transport-demux-stalled')).toHaveLength(0);
+            expect(mockPeerConnection.stalledTransportDemux).toBeUndefined();
+            expect(detector.inputsUnavailable).toBe(false);
+        });
+
+        it('stays silent while the stream is paused locally', () => {
+            mockPeerConnection.inboundRtps = [ new MockInboundRtp('transport-1', 0, liveTrack({ paused: true })) ];
+            ticks(6);
+
+            expect(mockClientMonitor.getIssuesByType('transport-demux-stalled')).toHaveLength(0);
+        });
+
+        it('stays silent for a stream whose track ended, and for one left without a track', () => {
+            mockPeerConnection.inboundRtps = [
+                new MockInboundRtp('transport-1', 0, liveTrack({ readyState: 'ended' })),
+                new MockInboundRtp('transport-1', 0, null),
+            ];
+            ticks(6);
+
+            expect(mockClientMonitor.getIssuesByType('transport-demux-stalled')).toHaveLength(0);
+            expect(mockPeerConnection.stalledTransportDemux).toBeUndefined();
+        });
+
+        it('still raises when one stream is due and gets nothing', () => {
+            mockPeerConnection.inboundRtps = [
+                new MockInboundRtp('transport-1', 0, liveTrack({ remoteOutboundTrackPaused: true })),
+                new MockInboundRtp('transport-1', 0, null),
+                new MockInboundRtp('transport-1', 0),
+            ];
+            ticks(4);
+
+            expect(mockClientMonitor.getIssuesByType('transport-demux-stalled')).toHaveLength(1);
+        });
+
+        it('resolves once the stalled stream is paused, and starts over when it resumes', () => {
+            const track = liveTrack();
+
+            mockPeerConnection.inboundRtps = [ new MockInboundRtp('transport-1', 0, track) ];
+            ticks(4);
+            expect(mockClientMonitor.getIssuesByType('transport-demux-stalled')).toHaveLength(1);
+
+            track.remoteOutboundTrackPaused = true;
+            ticks(1);
+            expect(mockClientMonitor.getIssuesByType('transport-demux-stalled')).toHaveLength(0);
+            expect(mockClientMonitor.resolvedIssues[0]!.comment).toBe('no inbound rtp is due to receive');
+
+            track.remoteOutboundTrackPaused = false;
+            ticks(2);
+            expect(mockClientMonitor.getIssuesByType('transport-demux-stalled')).toHaveLength(0);
+            ticks(1);
+            expect(mockClientMonitor.getIssuesByType('transport-demux-stalled')).toHaveLength(1);
         });
     });
 
